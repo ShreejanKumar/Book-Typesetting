@@ -3,7 +3,7 @@ import nest_asyncio
 from playwright.async_api import async_playwright
 import asyncio
 from main import get_response, save_response, get_pdf_page_count, create_overlay_pdf, overlay_headers_footers, modify_element
-from main import BOOK_SIZES, PAGE_NUMBER_POSITIONS, to_mm, apply_layout_options, create_html_export, find_font_file
+from main import BOOK_SIZES, to_mm, apply_layout_options, find_font_file
 from concurrent.futures import ThreadPoolExecutor
 from reportlab.pdfgen import canvas
 import os
@@ -254,9 +254,6 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
     if page_width_mm < 75 or page_height_mm < 100:
         st.warning("This page size is very small, so headers and page numbers may crowd the text.")
 
-    page_number_position = st.selectbox('Page Number Position:', PAGE_NUMBER_POSITIONS,
-        help="The running head stays at the top. A chapter's first page always has its number at the bottom centre.")
-
     paragraph_indent = st.number_input('Paragraph Indent (em):', min_value=0.0, max_value=10.0, value=1.0, step=0.25,
         help="Indent of the first line of each paragraph. 1 em is the width of the font size; 0 means no indent.")
 
@@ -292,7 +289,7 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
             # Get response asynchronously
             response = await get_response(chapter_text, font_size, line_height, language, font_style, font_path)
             # One HTML file per chapter, so chapters processed at the same time
-            # don't overwrite each other, and so the HTML can be downloaded.
+            # don't overwrite each other.
             html_pth = save_response(response, f'chapter_{idx+1}.html')
             modify_element(ele, html_pth)
             apply_layout_options(html_pth, paragraph_indent, drop_cap, drop_cap_lines, drop_cap_font, font_style)
@@ -301,7 +298,7 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
             main_pdf = f'out_{idx+1}.pdf'
             await html_to_pdf_with_margins(html_pth, main_pdf, page_width_mm, page_height_mm)
     
-            return main_pdf, word_count, html_pth
+            return main_pdf, word_count
 
         
         async def process_all_chapters():
@@ -316,15 +313,14 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
         asyncio.set_event_loop(loop)
         results = loop.run_until_complete(process_all_chapters())
         
-        html_files = [html_pth for _, _, html_pth in results]
-        for idx, (main_pdf, word_count, _) in enumerate(results):
+        for idx, (main_pdf, word_count) in enumerate(results):
             total_pages = get_pdf_page_count(main_pdf)
             overlay_pdf = f"overlay_{idx+1}.pdf"
     
             # Create overlay PDF and calculate current position
             current_position = create_overlay_pdf(
                 overlay_pdf, total_pages, current_page_number, book_name, author_name, font_style, font_path, current_position,
-                page_width_mm, page_height_mm, page_number_position
+                page_width_mm, page_height_mm
             )
     
             final_pdf = f'final_{idx+1}.pdf'
@@ -343,37 +339,16 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
         merger.write(merged_pdf_path)
         merger.close()
 
-        # HTML of every chapter, with the fonts it uses, as one zip file
-        font_names = [font_style, drop_cap_font] + [e["font_style"] for e in ele]
-        html_zip_path = create_html_export(html_files, font_names)
-
-        # Keep the results so both download buttons still work after one is clicked
-        with open(merged_pdf_path, "rb") as pdf_file:
-            pdf_bytes = pdf_file.read()
-        with open(html_zip_path, "rb") as zip_file:
-            zip_bytes = zip_file.read()
-        st.session_state['results'] = {
-            'pdf': pdf_bytes,
-            'html_zip': zip_bytes,
-            'word_counts': wc,
-        }
         st.success("All PDFs merged successfully into one!")
 
-    if 'results' in st.session_state:
-        results_state = st.session_state['results']
         # Provide a download button for the merged final PDF
-        st.download_button(
-            label="Download Final Merged PDF",
-            data=results_state['pdf'],
-            file_name='merged_final.pdf',
-            mime="application/pdf"
-        )
-        st.download_button(
-            label="Download HTML (all chapters, with fonts)",
-            data=results_state['html_zip'],
-            file_name='book_html.zip',
-            mime="application/zip"
-        )
+        with open(merged_pdf_path, "rb") as pdf_file:
+            st.download_button(
+                label="Download Final Merged PDF",
+                data=pdf_file,
+                file_name=merged_pdf_path,
+                mime="application/pdf"
+            )
         st.write("### Chapter-wise Word Count")
-        for idx, count in enumerate(results_state['word_counts'], start=1):
+        for idx, count in enumerate(wc, start=1):
             st.write(f"Chapter {idx}: {count} words")

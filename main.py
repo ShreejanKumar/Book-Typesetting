@@ -1008,35 +1008,27 @@ def get_pdf_page_count(pdf_file):
         return len(reader.pages)
     
 def create_overlay_pdf(overlay_pdf, total_pages, starting_page_number, book_name, author_name, font_style, font_path, current_position,
-                       page_width_mm=130, page_height_mm=197, page_number_position="Top outer corner, beside the header"):
+                       page_width_mm=130, page_height_mm=197):
     width, height = page_width_mm * mm, page_height_mm * mm  # Correctly converting mm to points
     c = canvas.Canvas(overlay_pdf, pagesize=(width, height))
     custom_font_name = font_style
     pdfmetrics.registerFont(TTFont(custom_font_name, font_path))
 
-    footer_y = 25  # Baseline of text in the bottom margin
-    header_y = height - 35
-    numbers_at_bottom = page_number_position != "Top outer corner, beside the header"
-
     def draw_header_footer(page_number, position):
         c.setFont(custom_font_name, 12)
 
         if page_number == starting_page_number:
-            # First page of the chapter: no header, page number at the bottom center
+            # First page of the chapter: Draw page number at the bottom center
+            footer_y = 25  # Adjust this value to match the bottom text's baseline
             c.drawCentredString(width / 2, footer_y, f'{page_number}')
-            return
-
-        # Running head: book name on right-hand pages, author on left-hand pages
-        c.drawCentredString(width / 2, header_y, book_name if position == "Right" else author_name)
-
-        if page_number_position == "Bottom centre":
-            c.drawCentredString(width / 2, footer_y, f'{page_number}')
-        else:
-            y = footer_y if numbers_at_bottom else header_y
-            if position == "Right":
-                c.drawString(width - 84, y, f'{page_number}')  # Outer (right) corner
-            else:
-                c.drawString(62, y, f'{page_number}')  # Outer (left) corner
+        elif position == "Right":
+            # Right-side pages: Draw header on the right and page number at the right
+            c.drawCentredString(width / 2, height - 35, book_name)
+            c.drawString(width - 84, height - 35, f'{page_number}')  # Adjusted x-coordinate for gap
+        elif position == "Left":
+            # Left-side pages: Draw header on the left and page number at the left
+            c.drawCentredString(width / 2, height - 35, author_name)
+            c.drawString(62, height - 35, f'{page_number}')  # Adjusted x-coordinate for gap
 
     # Create pages for the overlay
     for i in range(total_pages):
@@ -1124,8 +1116,7 @@ def modify_element(element, html_path):
             
 
 # ---------------------------------------------------------------------------
-# Layout options (book size, paragraph indent, drop caps, page number place,
-# HTML export). These are applied to the HTML after the model writes it, so the
+# Layout options (book size, paragraph indent, drop caps). These are applied to the HTML after the model writes it, so the
 # result does not depend on the model following the prompt.
 # ---------------------------------------------------------------------------
 
@@ -1141,12 +1132,6 @@ BOOK_SIZES = {
     "A5 (148 x 210 mm)": (148.0, 210.0),
     "Custom": None,
 }
-
-PAGE_NUMBER_POSITIONS = [
-    "Top outer corner, beside the header",
-    "Bottom centre",
-    "Bottom outer corner",
-]
 
 LAYOUT_STYLE_ID = "layout-options"
 
@@ -1266,21 +1251,3 @@ def apply_layout_options(html_path, indent_em=1.0, drop_cap=False, drop_cap_line
     with open(html_path, "w", encoding="utf-8") as file:
         file.write(str(soup))
     return drop_cap_added
-
-
-def create_html_export(html_paths, font_names, zip_path="book_html.zip"):
-    """Zip the chapter HTML files with the fonts they use, for download."""
-    import zipfile
-
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for path in html_paths:
-            zf.write(path, arcname=os.path.basename(path))
-        added = set()
-        for name in font_names:
-            if not name:
-                continue
-            font_file = find_font_file(name)
-            if os.path.exists(font_file) and font_file not in added:
-                zf.write(font_file, arcname=f"fonts/{os.path.basename(font_file)}")
-                added.add(font_file)
-    return zip_path
