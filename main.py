@@ -1182,7 +1182,7 @@ def apply_layout_options(html_path, indent_em=1.0, drop_cap=False, drop_cap_line
     css = ""
     if body_font:
         # The model's own @font-face can leave the path unquoted, which breaks
-        # for font names with spaces (e.g. "Minion Pro"), so declare it here.
+        # for font names with spaces (e.g. "Hoefler TXT"), so declare it here.
         css += f"""
         @font-face {{
             font-family: "{body_font}";

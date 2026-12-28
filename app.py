@@ -211,8 +211,8 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
         'Adobe Jenson Pro', 'Arial', 'ArianaVioleta', 'BeckyTahlia', 'BemboStd',
         'Caslon', 'Conquest', 'Copenhagen', 'Courier', 'Garamond', 'Glorious',
         'Goudy', 'HappySwirly', 'Helvetica', 'Hoefler TXT', 'Konimasa',
-        'LucidaUnicodeCalligraphy', 'Mefikademo', 'Minion Pro', 'MorganChalk',
-        'Requiem Text', 'Sabon', 'SabonLTPro', 'ShadeBlue', 'SongstarFree',
+        'LucidaUnicodeCalligraphy', 'Mefikademo', 'MorganChalk',
+        'Sabon', 'SabonLTPro', 'ShadeBlue', 'SongstarFree',
         'Times-Roman', 'ToThePointRegular', 'WinterSong'
     ]
     
