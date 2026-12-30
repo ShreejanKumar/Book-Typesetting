@@ -11,6 +11,8 @@ from PyPDF2 import PdfMerger
 import gspread
 from oauth2client.service_account import ServiceAccountCredentials
 from bs4 import BeautifulSoup
+import io
+from docx_import import import_docx, chapter_html, front_matter_chapter, SPLIT_CHOICES
 
 # Setup Google Sheets API client using credentials from secrets
 def get_gspread_client():
@@ -216,17 +218,59 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
         'Times-Roman', 'ToThePointRegular', 'WinterSong'
     ]
     
-    # Dynamic list to store chapter inputs
-    chapter_texts = []
-    num_chapters = st.number_input('How many chapters do you want to add?', min_value=1, max_value=10, step=1)
+    # The book text comes either from a whole Word document or from chapters
+    # typed or pasted one by one.
+    WORD_MODE = 'Upload a Word document (.docx)'
+    input_mode = st.radio('How do you want to add the book?', [WORD_MODE, 'Type or paste chapters one by one'])
+    use_word = input_mode == WORD_MODE
 
-    for i in range(num_chapters):
-        chapter_text = st.text_area(f'Enter the Chapter {i+1} text:')
-        chapter_texts.append(chapter_text)
-        word_count = calculate_word_count(chapter_text)
-        st.write(f'Word count: {word_count}')
-        
-            
+    chapter_texts = []
+    word_chapters = []        # docx_import.Chapter objects, in book order
+    word_chapter_level = None
+
+    if use_word:
+        docx_file = st.file_uploader('Word document', type=['docx'],
+            help="The whole manuscript. Older .doc files need to be saved as .docx in Word first.")
+        split_label = st.selectbox('Start a new chapter at:', list(SPLIT_CHOICES.keys()),
+            help="Automatic uses Word's heading styles if the document has them, "
+                 "and otherwise lines such as 'Chapter 1', 'Prologue' or 'XIV'.")
+        if docx_file is not None:
+            try:
+                book = import_docx(io.BytesIO(docx_file.getvalue()), SPLIT_CHOICES[split_label])
+            except Exception as e:
+                book = None
+                st.error(f"This file couldn't be read as a Word document ({e}). "
+                         "If it is an older .doc file, open it in Word and save it as .docx.")
+            if book is not None:
+                word_chapter_level = book.chapter_level
+                front = front_matter_chapter(book)
+                if front is not None:
+                    first_line = front.blocks[0].text[:60]
+                    include_front = st.checkbox(
+                        f"Include the text before the first chapter ({book.front_matter_words} words, "
+                        f"starting \"{first_line}\")",
+                        value=book.front_matter_words > 150,
+                        help="Usually a title page or dedication. Leave it out if you add those pages separately.")
+                    if include_front:
+                        word_chapters.append(front)
+                word_chapters.extend(book.chapters)
+                st.write(f"Found {len(book.chapters)} chapter(s), split at {book.split_used}.")
+                with st.expander("Chapters found", expanded=len(word_chapters) <= 12):
+                    for i, ch in enumerate(word_chapters, start=1):
+                        st.write(f"{i}. {ch.title or '(no heading)'}: {ch.word_count} words")
+                if book.skipped_images:
+                    st.warning(f"The document has {book.skipped_images} picture(s). Pictures are not placed in the typeset book yet.")
+                if book.skipped_footnotes:
+                    st.warning(f"The document has {book.skipped_footnotes} footnote(s) or endnote(s). These are not placed in the typeset book yet.")
+    else:
+        num_chapters = st.number_input('How many chapters do you want to add?', min_value=1, max_value=10, step=1)
+
+        for i in range(num_chapters):
+            chapter_text = st.text_area(f'Enter the Chapter {i+1} text:')
+            chapter_texts.append(chapter_text)
+            word_count = calculate_word_count(chapter_text)
+            st.write(f'Word count: {word_count}')
+
     author_name = st.text_input('Enter the Author Name:')
     book_name = st.text_input('Enter the Book Name:')
     font_size = st.text_input('Enter the Font Size')
@@ -279,15 +323,25 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
 
     # Button to generate PDF
     if st.button("Generate PDF"):
+        if use_word and not word_chapters:
+            st.error("Upload a Word document first.")
+            st.stop()
+
         final_pdfs = []
         current_page_number = First_page_no  # Start from the user-defined first page number
 
         # Set the initial page position for the first chapter
         current_position = first_page_position  # "Right" or "Left" based on input
         wc = []
-        async def process_chapter(idx, chapter_text):
-            # Get response asynchronously
-            response = await get_response(chapter_text, font_size, line_height, language, font_style, font_path)
+        async def process_chapter(idx, chapter, pdf_slots):
+            if use_word:
+                # Word import: the HTML is written straight from the document,
+                # so its own italics and bold are kept and nothing is dropped.
+                response = chapter_html(chapter, font_size, line_height, language, font_style, font_path,
+                                        word_chapter_level)
+            else:
+                # Get response asynchronously
+                response = await get_response(chapter, font_size, line_height, language, font_style, font_path)
             # One HTML file per chapter, so chapters processed at the same time
             # don't overwrite each other.
             html_pth = save_response(response, f'chapter_{idx+1}.html')
@@ -296,22 +350,27 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
             word_count = get_word_count(html_pth)
     
             main_pdf = f'out_{idx+1}.pdf'
-            await html_to_pdf_with_margins(html_pth, main_pdf, page_width_mm, page_height_mm)
+            # A whole book can have dozens of chapters; render a few at a time
+            # rather than starting a browser for every chapter at once.
+            async with pdf_slots:
+                await html_to_pdf_with_margins(html_pth, main_pdf, page_width_mm, page_height_mm)
     
             return main_pdf, word_count
 
         
         async def process_all_chapters():
+            pdf_slots = asyncio.Semaphore(4)
+            chapters = word_chapters if use_word else chapter_texts
             tasks = [
-                process_chapter(idx, chapter_text)
-                for idx, chapter_text in enumerate(chapter_texts)
+                process_chapter(idx, chapter, pdf_slots)
+                for idx, chapter in enumerate(chapters)
             ]
             return await asyncio.gather(*tasks)
 
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        results = loop.run_until_complete(process_all_chapters())
+        with st.spinner("Typesetting the book..."):
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            results = loop.run_until_complete(process_all_chapters())
         
         for idx, (main_pdf, word_count) in enumerate(results):
             total_pages = get_pdf_page_count(main_pdf)
@@ -351,4 +410,5 @@ if st.session_state['authenticated'] and not st.session_state['reset_mode']:
             )
         st.write("### Chapter-wise Word Count")
         for idx, count in enumerate(wc, start=1):
-            st.write(f"Chapter {idx}: {count} words")
+            title = word_chapters[idx - 1].title if use_word else ""
+            st.write(f"{title or f'Chapter {idx}'}: {count} words")
